@@ -1,0 +1,144 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>dify_chat_bot</title>
+    <link rel="stylesheet" href="css/style.css">
+    <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>🤖</text></svg>">
+</head>
+<body>
+    <div class="app-container">
+        <!-- 侧边栏 -->
+        <div class="sidebar" id="sidebar">
+            <div class="sidebar-header">
+                <div class="logo">
+                    <span class="logo-icon">🤖</span>
+                    <span class="logo-text">1</span>
+                </div>
+                <button class="sidebar-toggle" id="sidebarToggle">
+                    <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+                        <path d="M2 4h12M2 8h12M2 12h12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+                    </svg>
+                </button>
+            </div>
+            
+            <div class="new-chat-section">
+                <button class="new-chat-btn" id="newChatBtn">
+                    <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+                        <path d="M8 2v12M2 8h12" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>
+                    </svg>
+                    开启新对话
+                </button>
+            </div>
+            
+            <div class="conversations-section">
+                <div class="conversations-list" id="conversationsList">
+                    <!-- 会话列表将在这里动态生成 -->
+                </div>
+            </div>
+        </div>
+
+        <!-- 主聊天区域 -->
+        <div class="main-content">
+            <div class="chat-container">
+                <!-- 聊天消息区域 -->
+                <div class="messages-container" id="messagesContainer">
+                    <div class="welcome-message" id="welcomeMessage">
+                        <div class="welcome-icon">🤖</div>
+                        <h2>欢迎使用AI聊天助手</h2>
+                        <p>我是您的智能助手，可以帮助您解答问题、处理任务。请在下方输入您的问题开始对话。</p>
+                    </div>
+                </div>
+
+                <!-- 输入区域 -->
+                <div class="input-section">
+                    <div class="input-container">
+                        <!-- 文件预览区域 -->
+                        <div class="file-preview" id="filePreview" style="display: none;">
+                            <div class="file-item" id="fileItem">
+                                <img class="file-thumbnail" id="fileThumbnail" alt="预览">
+                                <div class="file-info">
+                                    <span class="file-name" id="fileName"></span>
+                                    <span class="file-size" id="fileSize"></span>
+                                </div>
+                                <button class="file-remove" id="fileRemove">×</button>
+                            </div>
+                        </div>
+
+                        <!-- 输入框和按钮 -->
+                        <div class="input-row">
+                            <div class="input-wrapper">
+                                <textarea 
+                                    id="messageInput" 
+                                    placeholder="和机器人聊天" 
+                                    rows="1"
+                                    maxlength="4000"
+                                ></textarea>
+                                
+                                <!-- 输入工具栏 -->
+                                <div class="input-toolbar">
+                                    <!-- 文件上传按钮 -->
+                                    <button class="toolbar-btn" id="fileUploadBtn" title="上传图片">
+                                        <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+                                            <path d="M14 10v2a2 2 0 01-2 2H4a2 2 0 01-2-2v-2M8 2v8M5 7l3-3 3 3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+                                        </svg>
+                                    </button>
+                                    
+                                    <!-- 语音录制按钮 -->
+                                    <button class="toolbar-btn" id="voiceBtn" title="语音输入">
+                                        <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+                                            <path d="M8 1a3 3 0 00-3 3v4a3 3 0 006 0V4a3 3 0 00-3-3zM6 10a2 2 0 104 0M8 12v3" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+                                        </svg>
+                                    </button>
+                                </div>
+                            </div>
+                            
+                            <!-- 发送按钮 -->
+                            <button class="send-btn" id="sendBtn" disabled>
+                                <svg width="16" height="16" viewBox="0 0 16 16" fill="none">
+                                    <path d="M15 1L1 8l4 1 2 6 2-3 6-5z" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/>
+                                </svg>
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            
+        </div>
+    </div>
+
+    <!-- 隐藏的文件输入 -->
+    <input type="file" id="fileInput" accept="image/*" style="display: none;">
+    
+    <!-- 语音录制模态框 -->
+    <div class="modal" id="voiceModal" style="display: none;">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h3>语音录制</h3>
+                <button class="modal-close" id="voiceModalClose">×</button>
+            </div>
+            <div class="modal-body">
+                <div class="voice-recorder">
+                    <div class="voice-visualizer" id="voiceVisualizer">
+                        <div class="voice-circle"></div>
+                    </div>
+                    <div class="voice-status" id="voiceStatus">点击开始录音</div>
+                    <div class="voice-controls">
+                        <button class="voice-btn start" id="startRecording">开始录音</button>
+                        <button class="voice-btn stop" id="stopRecording" style="display: none;">停止录音</button>
+                        <button class="voice-btn cancel" id="cancelRecording">取消</button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- 加载脚本 -->
+    <script src="js/utils.js"></script>
+    <script src="js/storage.js"></script>
+    <script src="js/chat.js"></script>
+    <script src="js/app.js"></script>
+</body>
+</html>
