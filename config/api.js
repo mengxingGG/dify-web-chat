@@ -22,6 +22,16 @@ const API_CONFIG = {
     // 为简化，暂时只保留核心的chat-messages和stop
   },
 
+  // 支持的文件格式（用于前后端统一校验）
+  SUPPORTED_IMAGE_FORMATS: ['png', 'jpg', 'jpeg', 'webp', 'gif'],
+  SUPPORTED_AUDIO_FORMATS: ['mp3', 'mp4', 'mpeg', 'mpga', 'm4a', 'wav', 'webm'],
+
+  // 文件大小限制（单位：MB）- 按接入规范：图片10MB，音频15MB
+  FILE_SIZE_LIMITS: {
+    IMAGE: 10,
+    AUDIO: 15,
+  },
+
   // 请求头配置
   getHeaders: () => ({
     'Authorization': `Bearer ${API_CONFIG.API_KEY}`,

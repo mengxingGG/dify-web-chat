@@ -208,8 +208,9 @@ function createImagePreview(file) {
  * @param {string} message - 消息内容
  * @param {string} type - 消息类型 (success, error, warning, info)
  * @param {number} duration - 显示时长（毫秒）
+ * @param {boolean} autoClose - 是否允许点击关闭（默认为true）
  */
-function showNotification(message, type = 'info', duration = 3000) {
+function showNotification(message, type = 'info', duration = 3000, autoClose = true) {
     // 创建通知元素
     const notification = document.createElement('div');
     notification.className = `notification notification-${type}`;
@@ -230,7 +231,8 @@ function showNotification(message, type = 'info', duration = 3000) {
         wordWrap: 'break-word',
         boxShadow: '0 4px 12px rgba(0, 0, 0, 0.15)',
         transform: 'translateX(100%)',
-        transition: 'transform 0.3s ease'
+        transition: 'transform 0.3s ease',
+        cursor: autoClose ? 'pointer' : 'default'
     });
     
     // 设置背景色
@@ -241,6 +243,28 @@ function showNotification(message, type = 'info', duration = 3000) {
         info: '#3b82f6'
     };
     notification.style.backgroundColor = colors[type] || colors.info;
+    
+    // 添加关闭按钮（仅当允许手动关闭时）
+    if (autoClose) {
+        const closeBtn = document.createElement('span');
+        closeBtn.textContent = '×';
+        closeBtn.style.cssText = 'position: absolute; top: 2px; right: 8px; cursor: pointer; font-size: 18px; font-weight: bold; color: rgba(255,255,255,0.8);';
+        notification.appendChild(closeBtn);
+        notification.style.paddingRight = '30px';
+        
+        // 点击关闭
+        const closeNotification = () => {
+            notification.style.transform = 'translateX(100%)';
+            setTimeout(() => {
+                if (notification.parentNode) {
+                    notification.parentNode.removeChild(notification);
+                }
+            }, 300);
+        };
+        
+        closeBtn.addEventListener('click', closeNotification);
+        notification.addEventListener('click', closeNotification);
+    }
     
     // 添加到页面
     document.body.appendChild(notification);
@@ -262,19 +286,34 @@ function showNotification(message, type = 'info', duration = 3000) {
 }
 
 /**
+ * 显示不可手动关闭的通知（专用于录制时长提示）
+ * @param {string} message - 消息内容
+ * @param {string} type - 消息类型
+ * @param {number} duration - 显示时长（默认3秒）
+ */
+function showAutoOnlyNotification(message, type = 'warning', duration = 3000) {
+    showNotification(message, type, duration, false);
+}
+
+/**
  * 滚动到元素底部
  * @param {HTMLElement} element - 要滚动的元素
  * @param {boolean} smooth - 是否平滑滚动
  */
 function scrollToBottom(element, smooth = true) {
     if (!element) return;
-    
-    const scrollOptions = {
-        top: element.scrollHeight,
-        behavior: smooth ? 'smooth' : 'auto'
-    };
-    
-    element.scrollTo(scrollOptions);
+    try {
+        // 仅在接近底部时启用平滑滚动，避免长距离动画卡顿
+        const distance = element.scrollHeight - element.scrollTop - element.clientHeight;
+        const nearBottom = distance < 200;
+        const scrollOptions = {
+            top: element.scrollHeight,
+            behavior: smooth && nearBottom ? 'smooth' : 'auto'
+        };
+        element.scrollTo(scrollOptions);
+    } catch (error) {
+        element.scrollTop = element.scrollHeight;
+    }
 }
 
 /**
@@ -402,6 +441,68 @@ if (typeof module !== 'undefined' && module.exports) {
         getErrorMessage,
         isOnline,
         sleep,
-        retry
+        retry,
+        renderMarkdown
     };
+}
+
+/**
+ * 简单的 Markdown 渲染器
+ * @param {string} text - 需要渲染的文本
+ * @returns {string} 渲染后的 HTML
+ */
+function renderMarkdown(text) {
+    if (!text) return '';
+    
+    // 转义HTML字符
+    let html = escapeHtml(text);
+    
+    // 处理代码块 (```code```)
+    html = html.replace(/```([\s\S]*?)```/g, '<pre><code>$1</code></pre>');
+    
+    // 处理行内代码 (`code`)
+    html = html.replace(/`([^`]+)`/g, '<code>$1</code>');
+    
+    // 处理粗体 (**text** 或 __text__)
+    html = html.replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>');
+    html = html.replace(/__(.*?)__/g, '<strong>$1</strong>');
+    
+    // 处理斜体 (*text* 或 _text_)
+    html = html.replace(/\*(.*?)\*/g, '<em>$1</em>');
+    html = html.replace(/_(.*?)_/g, '<em>$1</em>');
+    
+    // 处理删除线 (~~text~~)
+    html = html.replace(/~~(.*?)~~/g, '<del>$1</del>');
+    
+    // 处理链接 [text](url)
+    html = html.replace(/\[([^\]]+)\]\(([^)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer">$1</a>');
+    
+    // 处理有序列表
+    html = html.replace(/^\d+\.\s(.+)$/gm, '<li>$1</li>');
+    html = html.replace(/(<li>.*<\/li>)/s, '<ol>$1</ol>');
+    
+    // 处理无序列表
+    html = html.replace(/^[-*+]\s(.+)$/gm, '<li>$1</li>');
+    html = html.replace(/(<li>.*<\/li>)/s, '<ul>$1</ul>');
+    
+    // 处理标题
+    html = html.replace(/^### (.+)$/gm, '<h3>$1</h3>');
+    html = html.replace(/^## (.+)$/gm, '<h2>$1</h2>');
+    html = html.replace(/^# (.+)$/gm, '<h1>$1</h1>');
+    
+    // 处理换行 - 将连续的换行转换为段落，单个换行转换为 <br>
+    html = html.replace(/\n\n+/g, '</p><p>');
+    html = html.replace(/\n/g, '<br>');
+    
+    // 包装在段落中
+    if (html && !html.startsWith('<')) {
+        html = '<p>' + html + '</p>';
+    }
+    
+    // 清理空段落
+    html = html.replace(/<p><\/p>/g, '');
+    html = html.replace(/<p>(<h[1-6]>)/g, '$1');
+    html = html.replace(/(<\/h[1-6]>)<\/p>/g, '$1');
+    
+    return html;
 }

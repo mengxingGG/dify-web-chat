@@ -6,9 +6,10 @@ class ChatManager {
         this.currentEventSource = null;
         this.isLoading = false;
         this.uploadedFiles = [];
-        this.mediaRecorder = null;
-        this.audioChunks = [];
-        this.isRecording = false;
+        // 语音录制相关移交给 VoiceManager
+        // this.mediaRecorder = null;
+        // this.audioChunks = [];
+        // this.isRecording = false;
         this.isNewConversationAttempt = false; // 标记是否正在尝试开始一个新的 Dify 对话
         
         // 初始化
@@ -65,39 +66,14 @@ class ChatManager {
             this.removeUploadedFile();
         });
 
-        // 语音录制
-        document.getElementById('voiceBtn').addEventListener('click', () => {
-            this.showVoiceModal();
-        });
-
-        // 语音模态框事件
-        document.getElementById('voiceModalClose').addEventListener('click', () => {
-            this.hideVoiceModal();
-        });
-
-        document.getElementById('startRecording').addEventListener('click', () => {
-            this.startRecording();
-        });
-
-        document.getElementById('stopRecording').addEventListener('click', () => {
-            this.stopRecording();
-        });
-
-        document.getElementById('cancelRecording').addEventListener('click', () => {
-            this.cancelRecording();
-        });
+        // 语音录制现在使用长按模式，由 VoiceManager 独立处理，无需在此绑定点击事件
 
         // 侧边栏切换
         document.getElementById('sidebarToggle').addEventListener('click', () => {
             this.toggleSidebar();
         });
 
-        // 点击模态框背景关闭
-        document.getElementById('voiceModal').addEventListener('click', (e) => {
-            if (e.target.id === 'voiceModal') {
-                this.hideVoiceModal();
-            }
-        });
+        // 点击模态框背景关闭由 VoiceManager 处理
     }
 
     /**
@@ -211,7 +187,7 @@ class ChatManager {
                 files: this.uploadedFiles.map(f => ({ // 确保文件结构符合后端预期
                     id: f.id, // 这是 /api/upload 返回的 upload_file_id
                     name: f.name,
-                    type: f.type, // 例如 'image'
+                    type: 'image', // 规范仅支持 image
                     url: f.url, // 可选，用于前端预览
                     preview: f.preview // 可选，用于前端预览
                 })),
@@ -272,7 +248,8 @@ class ChatManager {
                 inputs: {}, 
                 response_mode: 'streaming',
                 user: chatStorage.getUserId(),
-                auto_generate_name: true 
+                auto_generate_name: true,
+                auto_play: (window.voiceManager && typeof window.voiceManager.getTTSEnabled === 'function') ? window.voiceManager.getTTSEnabled() : false
             };
 
             // 关键：只在不是新对话尝试且 currentConversationId 已有时才发送
@@ -283,9 +260,9 @@ class ChatManager {
 
             if (filesToSend && filesToSend.length > 0) {
                 requestData.files = filesToSend.map(file => ({
-                    type: file.type || 'image', // 后端会处理默认值
-                    transfer_method: 'local_file', // 假设都是本地上传
-                    upload_file_id: file.id // file.id 是 /api/upload 返回的 ID
+                    type: 'image', // 统一按规范使用 image
+                    transfer_method: 'local_file',
+                    upload_file_id: file.id
                 }));
             }
 
@@ -460,7 +437,19 @@ class ChatManager {
                     chatStorage.updateMessage(currentStorageConversationId, aiMessage.id, aiMessage);
                 }
                 break;
-                
+            
+            case 'tts_message':
+                // 转发TTS分片给 VoiceManager
+                if (window.voiceManager && typeof window.voiceManager.handleTTSMessage === 'function') {
+                    window.voiceManager.handleTTSMessage(event);
+                }
+                break;
+            case 'tts_message_end':
+                // TTS 分片结束，通知 VoiceManager 进行播放或收尾
+                if (window.voiceManager && typeof window.voiceManager.handleTTSMessageEnd === 'function') {
+                    window.voiceManager.handleTTSMessageEnd();
+                }
+                break;
             case 'message_end':
                 aiMessage.loading = false;
                 aiMessage.message_id = event.message_id; // Dify 返回的message_id
@@ -476,11 +465,16 @@ class ChatManager {
                 }
 
                 this.updateMessage(aiMessage);
-                // 最终确认存储AI消息 (如果会话ID已知)
-                if (currentStorageConversationId) {
-                    chatStorage.updateMessage(currentStorageConversationId, aiMessage.id, aiMessage);
+                // TTS: 触发播放
+                if (window.voiceManager && typeof window.voiceManager.handleTTSMessageEnd === 'function') {
+                    window.voiceManager.handleTTSMessageEnd();
                 }
-                this.updateConversationsList(); // 确保列表状态正确
+                // 如果当前会话ID已知，保存AI消息
+                if (this.currentConversationId) {
+                    chatStorage.updateMessage(this.currentConversationId, aiMessage.id, aiMessage);
+                }
+
+                this.scrollToBottom();
                 break;
                 
             case 'agent_thought':
@@ -511,6 +505,20 @@ class ChatManager {
                         });
                     }
                     this.updateMessage(aiMessage); // 更新消息以显示图片
+                }
+                // 新增: 处理音频文件
+                if (event.type === 'audio' && event.url) {
+                    aiMessage.files = aiMessage.files || [];
+                    if (!aiMessage.files.find(f => f.id === event.id || f.url === event.url)) {
+                        aiMessage.files.push({
+                            id: event.id,
+                            type: event.type,
+                            url: event.url,
+                            name: event.name || '语音回复',
+                            belongs_to: event.belongs_to
+                        });
+                    }
+                    this.updateMessage(aiMessage);
                 }
                 if (currentStorageConversationId) {
                     chatStorage.updateMessage(currentStorageConversationId, aiMessage.id, aiMessage);
@@ -566,12 +574,31 @@ class ChatManager {
                 <span>正在思考...</span>
             `;
         } else {
-            bubble.textContent = message.content;
+            // 使用 Markdown 渲染
+            bubble.innerHTML = renderMarkdown(message.content || '');
+            
+            // 为AI消息添加播放按钮
+            if (message.role === 'assistant' && message.content && message.content.trim() !== '') {
+                this.addPlayButtonToMessageBubble(bubble, message);
+            }
         }
 
         // 添加文件显示
         if (message.files && message.files.length > 0) {
             message.files.forEach(file => {
+                // 统一将 Dify 返回的绝对URL规范为本服务的 /files 代理路径
+                if (file.url && file.url.includes('/files/')) {
+                    try {
+                        const u = new URL(file.url, window.location.origin);
+                        const idx = u.pathname.indexOf('/files/');
+                        if (idx >= 0) {
+                            file.url = u.pathname.substring(idx) + (u.search || '');
+                        }
+                    } catch (e) {
+                        // ignore URL parse error, keep original
+                    }
+                }
+
                 if (file.type === 'image' || file.url) {
                     const img = document.createElement('img');
                     img.src = file.url || file.preview;
@@ -579,6 +606,15 @@ class ChatManager {
                     img.alt = file.name || '图片';
                     img.onclick = () => this.showImageModal(img.src);
                     bubble.appendChild(img);
+                }
+                // 新增: 展示音频播放器
+                if (file.type === 'audio' && file.url) {
+                    const audio = document.createElement('audio');
+                    audio.controls = true;
+                    audio.preload = 'none';
+                    audio.src = file.url;
+                    audio.style.marginTop = '8px';
+                    bubble.appendChild(audio);
                 }
             });
         }
@@ -594,6 +630,41 @@ class ChatManager {
         messageDiv.appendChild(contentDiv);
 
         return messageDiv;
+    }
+
+    /**
+     * 为消息气泡添加播放按钮
+     * @param {HTMLElement} bubble - 消息气泡元素
+     * @param {Object} message - 消息对象
+     */
+    addPlayButtonToMessageBubble(bubble, message) {
+        const playButton = document.createElement('button');
+        playButton.className = 'message-play-btn';
+        playButton.innerHTML = '▶️';
+        playButton.title = '播放语音';
+        playButton.onclick = async (e) => {
+            e.stopPropagation();
+            
+            // 更新按钮状态
+            playButton.innerHTML = '⏸️';
+            playButton.disabled = true;
+            playButton.title = '正在播放...';
+            
+            try {
+                if (window.voiceManager) {
+                    await window.voiceManager.playTextAudio(message.content, message.id);
+                }
+            } catch (error) {
+                console.error('播放失败:', error);
+            } finally {
+                // 恢复按钮状态
+                playButton.innerHTML = '▶️';
+                playButton.disabled = false;
+                playButton.title = '播放语音';
+            }
+        };
+        
+        bubble.appendChild(playButton);
     }
 
     /**
@@ -615,7 +686,13 @@ class ChatManager {
                     <span>正在思考...</span>
                 `;
             } else {
-                bubble.textContent = message.content;
+                // 使用 Markdown 渲染
+                bubble.innerHTML = renderMarkdown(message.content || '');
+                
+                // 为AI消息添加播放按钮
+                if (message.role === 'assistant' && message.content && message.content.trim() !== '') {
+                    this.addPlayButtonToMessageBubble(bubble, message);
+                }
                 
                 // 添加文件显示
                 if (message.files && message.files.length > 0) {
@@ -683,7 +760,7 @@ class ChatManager {
                     id: result.data.id,
                     name: file.name,
                     size: file.size,
-                    type: file.type,
+                    type: 'image', // 规范要求，仅支持 image
                     preview: preview,
                     url: result.data.url || preview
                 };

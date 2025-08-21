@@ -12,7 +12,8 @@ router.post('/messages', async (req, res) => {
       conversation_id,
       user,
       files = [],
-      inputs = {}
+      inputs = {},
+      auto_play = false // 新增：是否启用TTS自动播放
     } = req.body;
 
     // 参数验证
@@ -29,7 +30,8 @@ router.post('/messages', async (req, res) => {
       inputs,
       response_mode: 'streaming', // Agent模式必须是 streaming
       user,
-      auto_generate_name: true // 根据需要看是否保留或由前端控制
+      auto_generate_name: true, // 根据需要看是否保留或由前端控制
+      auto_play: auto_play // 传递TTS自动播放参数到Dify API
     };
 
     if (conversation_id) {
@@ -37,16 +39,11 @@ router.post('/messages', async (req, res) => {
     }
 
     if (files && files.length > 0) {
-      // 根据API规范，files的结构需要注意
-      // type: 'image', 'file'等
-      // transfer_method: 'remote_url' 或 'local_file'
-      // url: (if remote_url)
-      // upload_file_id: (if local_file)
+      // 规范：目前仅支持图片 image 且本地上传使用 upload_file_id
       requestData.files = files.map(file => ({
-        type: file.type || 'image', // 默认为image，前端应明确指定
-        transfer_method: file.transfer_method || (file.url ? 'remote_url' : 'local_file'),
-        url: file.url,
-        upload_file_id: file.upload_file_id
+        type: 'image',
+        transfer_method: 'local_file',
+        upload_file_id: file.upload_file_id || file.id // 兼容前端传 id 字段
       }));
     }
 
@@ -305,16 +302,108 @@ router.post('/text-to-audio', async (req, res) => {
       method: 'POST',
       url: url,
       data: requestData, 
-      headers: API_CONFIG.getHeaders(), 
+      headers: { 
+        ...API_CONFIG.getHeaders(),
+        Accept: req.headers.accept || 'audio/*'
+      }, 
       responseType: 'arraybuffer', 
       timeout: API_CONFIG.REQUEST_TIMEOUT || 30000
     });
 
+    // 判断是否为JSON响应（部分Dify实现会返回包含音频URL的JSON，而不是直接返回音频字节）
+    const respContentType = (response.headers['content-type'] || '').toLowerCase();
+    const isAudio = respContentType.startsWith('audio/');
+
+    if (!isAudio) {
+      try {
+        const textBody = Buffer.from(response.data).toString('utf8');
+        // 记录简短日志，避免打印过大内容
+        console.log('TTS非音频响应Content-Type:', respContentType, '预览内容:', textBody.slice(0, 200));
+
+        let parsed;
+        try {
+          parsed = JSON.parse(textBody);
+        } catch (e) {
+          // 如果不是标准JSON，可能是一个被引号包裹的URL或纯字符串
+          parsed = textBody;
+        }
+
+        // 兼容 { url: "/files/..." } 或 "\/files/..." 或 直接字符串
+        let filePath = null;
+        if (parsed && typeof parsed === 'object' && parsed.url) {
+          filePath = parsed.url;
+        } else if (typeof parsed === 'string') {
+          // 去掉可能的引号/空白
+          const trimmed = parsed.trim().replace(/^"|"$/g, '');
+          if (trimmed.startsWith('/files/')) {
+            filePath = trimmed;
+          }
+        }
+
+        if (filePath) {
+          // 构造完整的文件URL
+          const fileUrl = filePath.startsWith('http') ? filePath : `${API_CONFIG.BASE_URL}${filePath}`;
+          console.log('TTS返回文件URL，开始获取音频:', fileUrl);
+
+          const fileResp = await axios({
+            method: 'GET',
+            url: fileUrl,
+            headers: {
+              ...API_CONFIG.getHeaders(),
+              Accept: req.headers.accept || 'audio/*',
+              Range: req.headers.range // 透传 Range（尽管这里一般返回整段给前端）
+            },
+            responseType: 'arraybuffer',
+            timeout: API_CONFIG.REQUEST_TIMEOUT || 30000,
+            validateStatus: () => true
+          });
+
+          if (fileResp.status >= 200 && fileResp.status < 300) {
+            // 透传音频相关响应头
+            const headers = {
+              'Content-Type': fileResp.headers['content-type'] || 'audio/mpeg',
+              'Content-Length': fileResp.data?.length ?? undefined,
+              'Accept-Ranges': fileResp.headers['accept-ranges'],
+              'Content-Range': fileResp.headers['content-range']
+            };
+            Object.keys(headers).forEach(k => headers[k] === undefined && delete headers[k]);
+
+            res.status(fileResp.status);
+            res.set(headers);
+            return res.send(fileResp.data);
+          } else {
+            console.error('获取TTS音频文件失败:', fileResp.status, fileResp.data?.toString?.().slice(0, 200));
+            return res.status(502).json({
+              error: 'text_to_audio_fetch_file_error',
+              message: '无法从URL获取音频文件',
+              code: 'text_to_audio_fetch_file_error'
+            });
+          }
+        }
+
+        // 没有找到URL，直接把原始信息当做错误返回
+        return res.status(502).json({
+          error: 'text_to_audio_invalid_response',
+          message: 'TTS接口未返回音频数据或可用的文件URL',
+          code: 'text_to_audio_invalid_response',
+          details: textBody.slice(0, 200)
+        });
+      } catch (parseErr) {
+        console.error('解析TTS非音频响应失败:', parseErr);
+        return res.status(502).json({
+          error: 'text_to_audio_parse_error',
+          message: '无法解析TTS接口响应',
+          code: 'text_to_audio_parse_error'
+        });
+      }
+    }
+
+    // 直接返回音频字节
     res.set({
       'Content-Type': response.headers['content-type'] || 'audio/mpeg',
       'Content-Length': response.data.length
     });
-    res.send(response.data);
+    return res.send(response.data);
 
   } catch (error) {
     console.error('文字转语音错误:', error.message);

@@ -32,6 +32,47 @@ app.use('/api/chat', chatRoutes);
 app.use('/api/upload', uploadRoutes);
 app.use('/api/conversations', conversationRoutes);
 
+// 代理 /files 路径到云端 Dify
+app.use('/files', (req, res) => {
+  const API_CONFIG = require('./config/api');
+  const axios = require('axios');
+
+  const query = req.url.includes('?') ? req.url.substring(req.url.indexOf('?')) : '';
+  const url = `${API_CONFIG.BASE_URL}/files${req.path}${query}`;
+
+  axios({
+    method: req.method,
+    url: url,
+    responseType: 'stream',
+    headers: {
+      ...API_CONFIG.getHeaders(),
+      accept: req.headers.accept || '*/*',
+      range: req.headers.range,
+      'accept-encoding': 'identity' // 禁用gzip，避免浏览器Range解析问题
+    },
+    validateStatus: () => true
+  }).then(response => {
+    // 透传状态码与关键头部
+    res.status(response.status);
+    const headers = { ...response.headers };
+    delete headers['transfer-encoding'];
+    // 避免双重压缩/编码问题
+    delete headers['content-encoding'];
+    res.set(headers);
+
+    // 如果是非音频很小的JSON错误（例如5字节），仍然原样转发，方便前端Network识别
+    response.data.pipe(res);
+  }).catch(error => {
+    console.error('文件代理错误:', error.message);
+    if (!res.headersSent) {
+      res.status(500).json({
+        error: '文件访问失败',
+        message: error.message
+      });
+    }
+  });
+});
+
 // 健康检查端点
 app.get('/api/health', (req, res) => {
   res.json({ 
